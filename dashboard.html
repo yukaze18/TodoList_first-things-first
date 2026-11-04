@@ -152,8 +152,8 @@
     <!-- GitHub 同步设置面板 -->
     <div id="config-panel">
         <div class="config-row">
-            <input type="text" id="gh-gist-id" placeholder="Gist ID (例如: 8a5b...)" style="flex: 1; min-width: 200px;">
-            <input type="password" id="gh-token" placeholder="GitHub Personal Access Token (ghp_...)" style="flex: 2; min-width: 280px;">
+            <input type="text" id="gh-gist-id" placeholder="Gist ID (例如: 8a5b...)" style="flex: 1; min-width: 200px;" onkeydown="if(event.key==='Enter') saveConfig()">
+            <input type="password" id="gh-token" placeholder="GitHub Personal Access Token (ghp_...)" style="flex: 2; min-width: 280px;" onkeydown="if(event.key==='Enter') saveConfig()">
             <button class="btn-primary" onclick="saveConfig()">保存并拉取云端</button>
         </div>
         <div class="config-tip">这些凭证仅保存在你当前设备的浏览器本地存储中，不会随网页源码公开。</div>
@@ -162,8 +162,8 @@
     <div class="add-bar" id="add-bar">
         <input type="text" id="new-task-title" placeholder="输入待办事项，按回车快速添加（双击已有事项标题可重命名）..." style="flex: 1;" onkeydown="if(event.key==='Enter') addTask()">
         <select id="new-task-quadrant">
-            <option value="q2">🟦 重要但不紧急 (Q2)</option>
             <option value="q1">🟥 重要且紧急 (Q1)</option>
+            <option value="q2">🟦 重要但不紧急 (Q2)</option>
             <option value="q3">🟨 紧急但不重要 (Q3)</option>
             <option value="q4">⬜ 不重要不紧急 (Q4)</option>
         </select>
