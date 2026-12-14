@@ -167,17 +167,12 @@
         .sub-row:hover .sub-del, .sub-row:focus-within .sub-del { opacity: 1; }
         .sub-del:hover { background: #fef2f2; color: #b91c1c; }
 
-        .sub-add-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; cursor: text; }
-        .sub-add {
-            flex: 1; width: auto; min-width: 0; border: 1px dashed var(--border); background: transparent; font-size: 12px;
-            padding: 5px 8px; color: var(--text-muted); cursor: text;
+        .sub-add-trigger {
+            flex: none; font-size: 11px; padding: 2px 8px; border-radius: 6px; white-space: nowrap;
+            border: 1px dashed var(--border); background: transparent; color: var(--text-muted); cursor: pointer;
         }
-        .sub-add:focus { border-style: solid; border-color: var(--primary); color: var(--text); background: #ffffff; }
-        .sub-add-btn {
-            flex: none; padding: 5px 10px; font-size: 12px; border-radius: 6px;
-            border: 1px solid var(--border); background: #f8fafc; color: var(--text-muted); cursor: pointer;
-        }
-        .sub-add-btn:hover { background: #e2e8f0; color: var(--text); }
+        .sub-add-trigger:hover { border-style: solid; border-color: var(--primary); color: var(--primary); background: #eff6ff; }
+        .sub-untitled { color: #cbd5e1; font-style: italic; }
 
         .progress-track { height: 4px; background: #f1f5f9; border-radius: 999px; overflow: hidden; margin-top: 8px; }
         .progress-fill { height: 100%; width: 0; background: var(--q2); border-radius: 999px; transition: width 0.2s ease; }
@@ -380,8 +375,20 @@
         tasks = parsed == null ? normalizeTasks(defaultTasks) : normalizeTasks(parsed);
     }
 
+    // 保存/同步时剔除还没命名的子任务草稿，避免把空行写进数据
+    function snapshotForSave() {
+        const hasDraft = tasks.some(t => Array.isArray(t.subtasks) && t.subtasks.some(s => String(s.title == null ? '' : s.title).trim() === ''));
+        if (!hasDraft) return tasks;
+        return tasks.map(t => {
+            const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
+            const kept = subs.filter(s => String(s.title == null ? '' : s.title).trim() !== '');
+            if (kept.length === subs.length) return t;
+            return Object.assign({}, t, { subtasks: kept });
+        });
+    }
+
     function persistLocal() {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)); }
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshotForSave())); }
         catch (err) { console.warn('本地保存失败（可能超出容量）：', err); }
     }
 
@@ -489,13 +496,13 @@
     }
 
     /* ---------------------------- 子任务操作 ---------------------------- */
-    function addSubtask(taskId, rawTitle) {
-        const title = String(rawTitle == null ? '' : rawTitle).trim();
-        if (!title) return;
+    // 点标题行右侧「＋ 子任务」：先建一条未命名子任务，立刻进入改名状态
+    function addEmptySubtask(taskId) {
         const task = findTask(taskId);
         if (!task) return;
-        task.subtasks.push({ id: genId('sub_'), title: title, done: false, created_at: getNowStr(), done_at: null });
-        commit({ focusSub: taskId });
+        const sub = { id: genId('sub_'), title: '', done: false, created_at: getNowStr(), done_at: null };
+        task.subtasks.push(sub);
+        renderAll({ editSub: { taskId: taskId, subId: sub.id } });
     }
 
     function toggleSubtask(taskId, subId, checked) {
@@ -582,10 +589,16 @@
             ? '筛选中：待办 ' + visActive.length + '/' + activeTasks.length + ' 项，归档 ' + visCompleted.length + '/' + completedTasks.length + ' 项'
             : '';
 
-        if (opts.focusSub) {
-            const card = findCardEl(opts.focusSub);
-            const input = card ? card.querySelector('.sub-add') : null;
-            if (input) input.focus();
+        if (opts.editSub) {
+            const card = findCardEl(opts.editSub.taskId);
+            const rows = card ? card.querySelectorAll('.sub-row') : [];
+            for (let i = 0; i < rows.length; i++) {
+                if (rows[i].dataset.subId === opts.editSub.subId) {
+                    const titleEl = rows[i].querySelector('.sub-title');
+                    if (titleEl) startEditSubTitle(opts.editSub.taskId, opts.editSub.subId, titleEl);
+                    break;
+                }
+            }
         }
     }
 
@@ -606,20 +619,20 @@
         const subRows = task.subtasks.map(sub => `
             <div class="sub-row ${sub.done ? 'done' : ''}" data-sub-id="${escapeAttr(sub.id)}">
                 <input type="checkbox" class="sub-check" data-act="toggle-sub" ${sub.done ? 'checked' : ''} title="勾选表示该子任务已完成">
-                <span class="sub-title" title="双击重命名子任务">${escapeHtml(sub.title)}</span>
+                <span class="sub-title" title="双击重命名子任务">${sub.title ? escapeHtml(sub.title) : '<span class="sub-untitled">未命名（双击填写）</span>'}</span>
                 <button class="sub-del" data-act="del-sub" title="删除这个子任务">×</button>
             </div>`).join('');
 
         card.innerHTML = `
             <div class="task-head">
                 <div class="task-title" title="双击重命名事项">${escapeHtml(task.title || '(无标题)')}</div>
-                ${total ? `<div class="task-head-right">
-                    <span class="sub-badge ${allDone ? 'ok' : ''}" title="子任务进度">${allDone ? '✔ 子任务全部完成' : '子任务 ' + doneCount + '/' + total}</span>
-                    <button class="mini-btn" data-act="toggle-all-subs" title="切换全部子任务状态">${allDone ? '重置' : '全完成'}</button>
-                </div>` : ''}
+                <div class="task-head-right">
+                    ${total ? `<span class="sub-badge ${allDone ? 'ok' : ''}" title="子任务进度">${allDone ? '✔ 子任务全部完成' : '子任务 ' + doneCount + '/' + total}</span>
+                    <button class="mini-btn" data-act="toggle-all-subs" title="切换全部子任务状态">${allDone ? '重置' : '全完成'}</button>` : ''}
+                    <button class="sub-add-trigger" data-act="add-sub" title="新增一个子任务，点完可直接改名">＋ 子任务</button>
+                </div>
             </div>
             ${total ? '<div class="sub-list">' + subRows + '</div><div class="progress-track"><div class="progress-fill' + (allDone ? ' ok' : '') + '" style="width:' + pct + '%"></div></div>' : ''}
-            <div class="sub-add-row"><input type="text" class="sub-add" placeholder="＋ 添加子任务，回车或点右侧「添加」"><button type="button" class="sub-add-btn" data-act="add-sub" title="添加这个子任务">添加</button></div>
             <div class="task-footer">
                 <span>🕒 ${escapeHtml(String(task.created_at || '').slice(5, 16))}</span>
                 <div class="card-actions">
@@ -689,22 +702,34 @@
     }
 
     /* ---------------------------- 行内编辑 ---------------------------- */
-    function startEditInline(el, value, onSave) {
+    function startEditInline(el, value, onSave, opts) {
         if (!el || el.querySelector('input')) return;
+        opts = opts || {};
         const input = document.createElement('input');
         input.type = 'text';
         input.className = 'edit-input';
         input.value = value == null ? '' : value;
+        if (opts.placeholder) input.placeholder = opts.placeholder;
         let finished = false;
         const finish = (save) => {
             if (finished) return;
             finished = true;
             const val = input.value.trim();
-            if (save && val && val !== value) onSave(val); else renderAll();
+            if (save && val && val !== value) { onSave(val); return; }
+            // 新建的空子任务被放弃（Esc / 失焦 / 直接回车）时直接移除，不留空行
+            if (value === '' && typeof opts.onEmpty === 'function') { opts.onEmpty(); return; }
+            renderAll();
         };
         input.onkeydown = (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-            else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+            if (e.key === 'Enter' || e.keyCode === 13) {
+                // 中文输入法上屏中的回车先交给输入法，不提前结束编辑
+                if (e.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                finish(true);
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                finish(false);
+            }
         };
         input.onblur = () => finish(true);
         el.innerHTML = '';
@@ -724,7 +749,15 @@
         if (!task) return;
         const sub = task.subtasks.find(s => s.id === subId);
         if (!sub) return;
-        startEditInline(el, sub.title, (val) => { sub.title = val; commit(); });
+        startEditInline(el, sub.title, (val) => { sub.title = val; commit(); }, {
+            placeholder: '输入子任务内容',
+            onEmpty: () => {
+                // 草稿从未命名过：直接从内存移除，不必落盘
+                const idx = task.subtasks.findIndex(s => s.id === subId);
+                if (idx >= 0) task.subtasks.splice(idx, 1);
+                renderAll();
+            }
+        });
     }
 
     /* ---------------------------- 统一事件代理 ---------------------------- */
@@ -743,10 +776,7 @@
         else if (act === 'delete') deleteTask(taskId);
         else if (act === 'reopen') reopenTask(taskId);
         else if (act === 'toggle-all-subs') toggleAllSubtasks(taskId);
-        else if (act === 'add-sub') {
-            const inputEl = itemEl.querySelector('.sub-add');
-            if (inputEl) submitSubFromInput(inputEl);
-        }
+        else if (act === 'add-sub') addEmptySubtask(taskId);
         else if (act === 'del-sub') {
             const row = actionEl.closest('.sub-row');
             if (row) deleteSubtask(taskId, row.dataset.subId);
@@ -777,55 +807,11 @@
         }
     }
 
-    function submitSubFromInput(input) {
-        if (!input || !input.isConnected) return;
-        const card = input.closest('.task-card');
-        if (!card) return;
-        if (!input.value.trim()) return;
-        addSubtask(card.dataset.id, input.value);
-    }
-
-    function onListKeydown(ev) {
-        const input = ev.target.closest('.sub-add');
-        if (!input) return;
-        if (ev.key === 'Enter' || ev.keyCode === 13) {
-            // 中文输入法上屏时，回车会被 IME 吃掉：等上屏结束（compositionend / keyup）再提交
-            if (ev.isComposing || ev.keyCode === 229) {
-                input.__imeEnter = true;
-                return;
-            }
-            ev.preventDefault();
-            submitSubFromInput(input);
-        } else if (ev.key === 'Escape') {
-            input.value = '';
-            input.__imeEnter = false;
-        }
-    }
-
-    function onListKeyup(ev) {
-        const input = ev.target.closest ? ev.target.closest('.sub-add') : null;
-        if (!input) return;
-        if (!(ev.key === 'Enter' || ev.keyCode === 13)) return;
-        if (!input.__imeEnter) return;   // 已由 keydown 处理
-        input.__imeEnter = false;
-        setTimeout(() => submitSubFromInput(input), 0);
-    }
-
-    function onListCompositionEnd(ev) {
-        const input = ev.target && ev.target.closest ? ev.target.closest('.sub-add') : null;
-        if (!input || !input.__imeEnter) return;
-        input.__imeEnter = false;
-        setTimeout(() => submitSubFromInput(input), 0);
-    }
-
     function bindListEvents(container) {
         if (!container) return;
         container.addEventListener('click', onListClick);
         container.addEventListener('change', onListChange);
         container.addEventListener('dblclick', onListDblClick);
-        container.addEventListener('keydown', onListKeydown);
-        container.addEventListener('keyup', onListKeyup);
-        container.addEventListener('compositionend', onListCompositionEnd);
     }
 
     /* ---------------------------- 轻提示（可撤销） ---------------------------- */
@@ -1006,7 +992,7 @@
         }
         setSyncStatus('正在推送到 GitHub...');
         try {
-            const payload = { files: { 'tasks.json': { content: JSON.stringify(tasks, null, 2) } } };
+            const payload = { files: { 'tasks.json': { content: JSON.stringify(snapshotForSave(), null, 2) } } };
             const response = await fetch('https://api.github.com/gists/' + config.gistId, {
                 method: 'PATCH',
                 headers: {
