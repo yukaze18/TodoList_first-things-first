@@ -115,6 +115,7 @@
             width: 100%; font-size: 14px; font-weight: 600; padding: 4px 8px; border: 1px solid var(--primary);
             border-radius: 4px; background: #ffffff; color: #0f172a; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
         }
+        .edit-input.sub-edit { font-size: 13px; font-weight: 400; padding: 3px 6px; box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.18); }
 
         .task-footer {
             display: flex; justify-content: space-between; align-items: center; font-size: 12px;
@@ -151,11 +152,6 @@
         .task-head-right { display: flex; align-items: center; gap: 6px; flex: none; }
         .sub-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: var(--text-muted); white-space: nowrap; }
         .sub-badge.ok { background: #dcfce7; color: #15803d; }
-        .mini-btn {
-            font-size: 11px; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--border);
-            background: #ffffff; color: var(--text-muted); cursor: pointer;
-        }
-        .mini-btn:hover { background: #f1f5f9; color: var(--text); }
 
         .sub-list { margin-top: 8px; display: flex; flex-direction: column; gap: 1px; cursor: default; }
         .sub-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; }
@@ -465,14 +461,21 @@
     function markAsDone(id) {
         const t = findTask(id);
         if (!t || isDoneStatus(t.status)) return;
-        const pendingSubs = t.subtasks.filter(s => !s.done).length;
-        if (pendingSubs > 0 && !confirm('还有 ' + pendingSubs + ' 个子任务未完成，仍要归档吗？')) return;
         const prevStatus = t.status, prevCompleted = t.completed_at;
+        const prevSubs = t.subtasks.map(s => ({ id: s.id, done: s.done, done_at: s.done_at }));
+        const now = getNowStr();
+        // 主任务归档 = 子任务一并完成
+        t.subtasks.forEach(s => { s.done = true; s.done_at = s.done_at || now; });
         t.status = '已完成';
-        t.completed_at = getNowStr();
+        t.completed_at = now;
         commit();
         showToast('已归档「' + clip(t.title) + '」', () => {
-            t.status = prevStatus; t.completed_at = prevCompleted; commit();
+            t.status = prevStatus; t.completed_at = prevCompleted;
+            prevSubs.forEach(p => {
+                const s = t.subtasks.find(x => x.id === p.id);
+                if (s) { s.done = p.done; s.done_at = p.done_at; }
+            });
+            commit();
         }, '撤销');
     }
 
@@ -512,15 +515,6 @@
         if (!sub) return;
         sub.done = checked === true;
         sub.done_at = sub.done ? getNowStr() : null;
-        commit();
-    }
-
-    function toggleAllSubtasks(taskId) {
-        const task = findTask(taskId);
-        if (!task || !task.subtasks.length) return;
-        const target = !task.subtasks.every(s => s.done);
-        const now = getNowStr();
-        task.subtasks.forEach(s => { s.done = target; s.done_at = target ? (s.done_at || now) : null; });
         commit();
     }
 
@@ -627,8 +621,7 @@
             <div class="task-head">
                 <div class="task-title" title="双击重命名事项">${escapeHtml(task.title || '(无标题)')}</div>
                 <div class="task-head-right">
-                    ${total ? `<span class="sub-badge ${allDone ? 'ok' : ''}" title="子任务进度">${allDone ? '✔ 子任务全部完成' : '子任务 ' + doneCount + '/' + total}</span>
-                    <button class="mini-btn" data-act="toggle-all-subs" title="切换全部子任务状态">${allDone ? '重置' : '全完成'}</button>` : ''}
+                    ${total ? `<span class="sub-badge ${allDone ? 'ok' : ''}" title="子任务进度">${allDone ? '✔ 子任务全部完成' : '子任务 ' + doneCount + '/' + total}</span>` : ''}
                     <button class="sub-add-trigger" data-act="add-sub" title="新增一个子任务，点完可直接改名">＋ 子任务</button>
                 </div>
             </div>
@@ -707,7 +700,7 @@
         opts = opts || {};
         const input = document.createElement('input');
         input.type = 'text';
-        input.className = 'edit-input';
+        input.className = 'edit-input' + (opts.inputClass ? ' ' + opts.inputClass : '');
         input.value = value == null ? '' : value;
         if (opts.placeholder) input.placeholder = opts.placeholder;
         let finished = false;
@@ -751,6 +744,7 @@
         if (!sub) return;
         startEditInline(el, sub.title, (val) => { sub.title = val; commit(); }, {
             placeholder: '输入子任务内容',
+            inputClass: 'sub-edit',
             onEmpty: () => {
                 // 草稿从未命名过：直接从内存移除，不必落盘
                 const idx = task.subtasks.findIndex(s => s.id === subId);
@@ -775,7 +769,6 @@
         if (act === 'complete') markAsDone(taskId);
         else if (act === 'delete') deleteTask(taskId);
         else if (act === 'reopen') reopenTask(taskId);
-        else if (act === 'toggle-all-subs') toggleAllSubtasks(taskId);
         else if (act === 'add-sub') addEmptySubtask(taskId);
         else if (act === 'del-sub') {
             const row = actionEl.closest('.sub-row');
